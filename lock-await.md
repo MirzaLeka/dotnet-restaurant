@@ -1,0 +1,10 @@
+why lock can't contain the await - Async thread locks — when you need lock a critical section that contains an `await`, where `lock()` can't be used.
+
+### 7:56 PMClaude responded:
+
+Two separate reasons stack up here: a compiler rule and the deeper mechanism behind it.Examined thread affinity constraints preventing await within lock statementsExamined thread affinity constraints preventing await within lock statementsTwo separate reasons stack up here: a compiler rule and the deeper mechanism behind it.
+
+The deeper reason: lock is syntactic sugar over Monitor.Enter/Monitor.Exit, and Monitor has thread affinity — the runtime tracks which specific OS thread owns the lock when Enter is called, and Exit must be called by that exact same thread, or it throws a SynchronizationLockException. Now think about what await does: when you await something that doesn't complete synchronously, the method suspends, and when it resumes, the continuation can run on a completely different thread pool thread than the one that started executing the method — there's no guarantee it's the same thread. So if you acquired the lock on thread A, then hit an await that suspends, and the continuation resumes on thread B, calling Monitor.Exit (i.e. the implicit lock release) from thread B would be invalid — the runtime would throw, because thread B never actually entered that lock.
+
+Because this would be a real, exploitable bug class, the C# compiler doesn't let you find out the hard way — it flags await inside a lock block as a compile-time error (CS1996) rather than letting it become a runtime surprise.
+That's exactly why SemaphoreSlim is the workaround: WaitAsync()/Release() have no concept of "owning thread" at all — any thread (or continuation) can call Release() regardless of which thread called WaitAsync(). So new SemaphoreSlim(1, 1) gives you the same mutual-exclusion guarantee as lock, but without the thread-affinity assumption that await would otherwise violate.
